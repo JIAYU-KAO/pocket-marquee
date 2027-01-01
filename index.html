@@ -22,8 +22,9 @@ textarea,select,input[type=range]{width:100%}
 input[type=color]{width:52px;height:40px;border:0;background:none;padding:0}
 #go{background:#ff2d4b;border:0;font-weight:700;font-size:1.2rem;padding:15px}
 #stage{position:fixed;top:0;left:0;display:none;background:#000;z-index:5;transform-origin:0 0;touch-action:none}
+#stage{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #cv{width:100%;height:100%;display:block}
-#close{position:absolute;top:12px;right:16px;background:#0008;border:0;opacity:.5}
+#close{position:absolute;top:12px;right:40px;min-width:48px;min-height:48px;font-size:1.4rem;background:#0008;border:0;opacity:.5}
 </style>
 </head>
 <body>
@@ -71,25 +72,35 @@ const lines=()=>{const a=$('msg').value.split('\n').filter(t=>t.trim());return a
 const font=px=>$('style').value==='neon'
   ?`${px}px Pacifico,"PingFang TC",sans-serif`  // 英文用花體，中文用系統字
   :`900 ${px}px system-ui,"PingFang TC",sans-serif`;
-// 霓虹燈：柔和彩色光暈 → 半透明內裡 → 淡彩邊 → 白色燈管
-const halo=document.createElement('canvas');
-function neonText(g,paint,fs,t,x,y){
-  const c=g.canvas,k=.5; // 光暈用一半解析度畫，手機比較順
-  if(halo.width!==c.width*k||halo.height!==c.height*k){halo.width=c.width*k;halo.height=c.height*k}
-  const q=halo.getContext('2d'),m=g.getTransform();
-  q.setTransform(1,0,0,1,0,0);q.globalCompositeOperation='source-over';q.clearRect(0,0,halo.width,halo.height);
-  q.setTransform(m.a*k,0,0,m.d*k,m.e*k,m.f*k);
+// 只留整個字的最外緣（iPhone 中文字的筆畫互相重疊，直接描邊會看到交叉線）
+const tube=document.createElement('canvas'),halo=document.createElement('canvas');
+function fit(c,w,h){if(c.width!==w||c.height!==h){c.width=w;c.height=h}}
+function outline(g,paint,lw,t,x,y){
+  fit(tube,g.canvas.width,g.canvas.height);
+  const q=tube.getContext('2d');
+  q.setTransform(1,0,0,1,0,0);q.globalCompositeOperation='source-over';q.clearRect(0,0,tube.width,tube.height);
+  q.setTransform(g.getTransform());
   q.font=g.font;q.textAlign=g.textAlign;q.textBaseline=g.textBaseline;q.lineJoin='round';
-  q.strokeStyle=q.shadowColor='#fff';q.lineWidth=fs*.07;
-  for(const blur of [.14,.07,.03]){q.shadowBlur=fs*blur*m.a*k;q.strokeText(t,x,y)}
+  q.strokeStyle=q.fillStyle='#fff';q.lineWidth=lw*2;q.strokeText(t,x,y);
+  q.globalCompositeOperation='destination-out';q.fillText(t,x,y); // 挖掉字的內部
+  if(paint!=='#fff'){q.globalCompositeOperation='source-in';q.fillStyle=paint;q.fillRect(-W,-H,W*3,H*3)}
+}
+const stamp=(g,c)=>{g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(c,0,0,g.canvas.width,g.canvas.height);g.restore()};
+// 霓虹燈：彩色光暈 → 淡色內裡 → 白色燈管
+function neonText(g,paint,fs,t,x,y){
+  outline(g,'#fff',fs*.028,t,x,y);
+  const k=.5,m=g.getTransform();
+  fit(halo,Math.round(g.canvas.width*k),Math.round(g.canvas.height*k));
+  const q=halo.getContext('2d');
+  q.globalCompositeOperation='source-over';q.clearRect(0,0,halo.width,halo.height);
+  q.shadowColor='#fff';
+  for(const blur of [.12,.05]){q.shadowBlur=fs*blur*m.a*k;q.drawImage(tube,0,0,halo.width,halo.height)}
   q.shadowBlur=0;q.shadowColor='transparent';
-  q.globalCompositeOperation='source-in';q.fillStyle=paint;q.fillRect(-W,-H,W*3,H*3); // 把光暈染成所選顏色
-  g.save();g.setTransform(1,0,0,1,0,0);
-  g.drawImage(halo,0,0,c.width,c.height);g.drawImage(halo,0,0,c.width,c.height); // 疊兩次更亮
-  g.restore();
-  g.globalAlpha=.35;g.fillStyle=paint;g.fillText(t,x,y);
-  g.globalAlpha=.7;g.strokeStyle=paint;g.lineWidth=fs*.05;g.strokeText(t,x,y);
-  g.globalAlpha=1;g.strokeStyle='#fff';g.lineWidth=fs*.028;g.strokeText(t,x,y);
+  q.globalCompositeOperation='source-in';q.setTransform(m.a*k,0,0,m.d*k,m.e*k,m.f*k);
+  q.fillStyle=paint;q.fillRect(-W,-H,W*3,H*3);q.setTransform(1,0,0,1,0,0);
+  stamp(g,halo);
+  g.globalAlpha=.2;g.fillStyle=paint;g.fillText(t,x,y);g.globalAlpha=1;
+  stamp(g,tube);
 }
 function wrap(g,text,max){
   const out=[];let row='';
@@ -113,7 +124,7 @@ function drawText(g,pitch){
   if($('glow').checked&&!(neon&&pitch===1)){g.shadowColor=$('c1').value;g.shadowBlur=fs*.15}
   const put=(t,x,y)=>{
     if(!neon)g.fillText(t,x,y);
-    else if(pitch>1)g.strokeText(t,x,y); // LED 模式用簡單外框才清楚
+    else if(pitch>1){outline(g,paint,pitch*.8,t,x,y);stamp(g,tube)} // LED 模式用簡單外框才清楚
     else neonText(g,paint,fs,t,x,y);
   };
   const clip=(y,h)=>{g.beginPath();g.rect(x0,y,bw,h);g.clip()};
@@ -198,11 +209,19 @@ pv.onpointermove=e=>{
 };
 async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
 $('go').onclick=()=>{$('msg').blur();playing=true;stage.style.display='block';layout();offset=0;index=0;wake()};
-$('close').onclick=e=>{
-  e.stopPropagation();playing=false;stage.style.display='none';
+function stop(){
+  playing=false;stage.style.display='none';
   lock?.release().catch(()=>{});lock=null;
+}
+$('close').onclick=stop;
+let hold=null,held=false;
+cv.onpointerdown=()=>{held=false;clearTimeout(hold);hold=setTimeout(()=>{held=true;stop()},700)};
+cv.onpointerup=cv.onpointercancel=cv.onpointerleave=()=>clearTimeout(hold);
+cv.onclick=()=>{
+  if(held){held=false;return}
+  if($('mode').value==='tap')index++;else stop();
 };
-cv.onclick=()=>{if($('mode').value==='tap')index++};
+cv.oncontextmenu=e=>e.preventDefault();
 addEventListener('resize',layout);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&playing)wake()});
 if(photo)setPhoto(photo);
