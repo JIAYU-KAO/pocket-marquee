@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>手機跑馬燈</title>
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-title" content="跑馬燈">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico&display=swap">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:#000;color:#fff;font-family:system-ui,"PingFang TC",sans-serif}
+main{max-width:30rem;margin:auto;padding:16px;display:grid;gap:14px}
+textarea,select,button{font:inherit;color:#fff;background:#1c1c22;border:1px solid #555;border-radius:10px;padding:10px}
+textarea,select,input[type=range]{width:100%}
+#pv{width:100%;border:1px solid #555;border-radius:10px;touch-action:none;display:block}
+.row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+input[type=color]{width:52px;height:40px;border:0;background:none;padding:0}
+#go{background:#ff2d4b;border:0;font-weight:700;font-size:1.2rem;padding:15px}
+#stage{position:fixed;top:0;left:0;display:none;background:#000;z-index:5;transform-origin:0 0;touch-action:none}
+#cv{width:100%;height:100%;display:block}
+#close{position:absolute;top:12px;right:16px;background:#0008;border:0;opacity:.5}
+</style>
+</head>
+<body>
+<main>
+<textarea id="msg" rows="4" placeholder="輸入訊息（一行一句）"></textarea>
+<canvas id="pv"></canvas>
+<div class="row">預覽上拖曳：
+<label><input type="radio" name="drag" value="text" checked> 移動跑馬燈</label>
+<label><input type="radio" name="drag" value="photo"> 移動照片</label></div>
+<label>播放方式<select id="mode"><option value="left">向左跑</option><option value="up">向上滾動</option><option value="tap">點螢幕換下一句</option></select></label>
+<label>文字樣式<select id="style"><option value="solid">實心</option><option value="neon">中空霓虹</option></select></label>
+<div class="row"><label><input type="checkbox" id="led"> LED 亮點</label><label><input type="checkbox" id="glow"> 暈染</label><label><input type="checkbox" id="blink"> 閃爍</label></div>
+<label>顏色數量<select id="count"><option value="1">單色</option><option value="2">雙色漸層</option><option value="3">三色漸層</option></select></label>
+<div class="row"><input type="color" id="c1" value="#ff2d4b"><input type="color" id="c2" value="#ffe14d"><input type="color" id="c3" value="#4dc3ff"></div>
+<label>字體大小<input type="range" id="size" min="10" max="90" value="55"></label>
+<label>跑馬燈寬度<input type="range" id="width" min="20" max="100" value="100"></label>
+<label>速度<input type="range" id="speed" min="2" max="20" value="7"></label>
+<label>背景照片<br><input type="file" id="file" accept="image/*"></label>
+<label>照片縮放（裁剪範圍）<input type="range" id="zoom" min="100" max="400" value="100"></label>
+<button id="nophoto">移除照片</button>
+<button id="go">全螢幕播放</button>
+</main>
+<div id="stage"><canvas id="cv"></canvas><button id="close">✕</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const pv=$('pv'),cv=$('cv'),stage=$('stage'),small=document.createElement('canvas');
+const ids=['msg','mode','style','led','glow','blink','count','c1','c2','c3','size','width','speed','zoom'];
+let pos={x:.5,y:.5,ix:0,iy:0},img=null,photo='',offset=0,index=0,last=0,playing=false,lock=null,W=800,H=400;
+try{
+  const s=JSON.parse(localStorage.getItem('marquee2'))||{};
+  ids.forEach(k=>{if(s[k]!==undefined)$(k)[$(k).type==='checkbox'?'checked':'value']=s[k]});
+  Object.assign(pos,s.pos);
+  photo=localStorage.getItem('marqueePhoto')||'';
+}catch(e){}
+function save(){
+  const s={pos};ids.forEach(k=>s[k]=$(k).type==='checkbox'?$(k).checked:$(k).value);
+  try{localStorage.setItem('marquee2',JSON.stringify(s))}catch(e){}
+}
+function setPhoto(src){
+  photo=src;img=null;
+  try{localStorage.setItem('marqueePhoto',src)}catch(e){}
+  if(src){const i=new Image();i.onload=()=>img=i;i.src=src}
+}
+const lines=()=>{const a=$('msg').value.split('\n').filter(t=>t.trim());return a.length?a:['請輸入訊息']};
+const font=px=>$('style').value==='neon'
+  ?`${px}px Pacifico,"PingFang TC",sans-serif`  // 英文用花體，中文用系統字
+  :`900 ${px}px system-ui,"PingFang TC",sans-serif`;
+// 霓虹燈：柔和彩色光暈 → 半透明內裡 → 淡彩邊 → 白色燈管
+const halo=document.createElement('canvas');
+function neonText(g,paint,fs,t,x,y){
+  const c=g.canvas,k=.5; // 光暈用一半解析度畫，手機比較順
+  if(halo.width!==c.width*k||halo.height!==c.height*k){halo.width=c.width*k;halo.height=c.height*k}
+  const q=halo.getContext('2d'),m=g.getTransform();
+  q.setTransform(1,0,0,1,0,0);q.globalCompositeOperation='source-over';q.clearRect(0,0,halo.width,halo.height);
+  q.setTransform(m.a*k,0,0,m.d*k,m.e*k,m.f*k);
+  q.font=g.font;q.textAlign=g.textAlign;q.textBaseline=g.textBaseline;q.lineJoin='round';
+  q.strokeStyle=q.shadowColor='#fff';q.lineWidth=fs*.07;
+  for(const blur of [.14,.07,.03]){q.shadowBlur=fs*blur*m.a*k;q.strokeText(t,x,y)}
+  q.shadowBlur=0;q.shadowColor='transparent';
+  q.globalCompositeOperation='source-in';q.fillStyle=paint;q.fillRect(-W,-H,W*3,H*3); // 把光暈染成所選顏色
+  g.save();g.setTransform(1,0,0,1,0,0);
+  g.drawImage(halo,0,0,c.width,c.height);g.drawImage(halo,0,0,c.width,c.height); // 疊兩次更亮
+  g.restore();
+  g.globalAlpha=.35;g.fillStyle=paint;g.fillText(t,x,y);
+  g.globalAlpha=.7;g.strokeStyle=paint;g.lineWidth=fs*.05;g.strokeText(t,x,y);
+  g.globalAlpha=1;g.strokeStyle='#fff';g.lineWidth=fs*.028;g.strokeText(t,x,y);
+}
+function wrap(g,text,max){
+  const out=[];let row='';
+  for(const ch of text){
+    if(row&&g.measureText(row+ch).width>max){out.push(row);row=ch}else row+=ch;
+  }
+  out.push(row);return out;
+}
+function drawText(g,pitch){
+  const mode=$('mode').value,n=+$('count').value,neon=$('style').value==='neon';
+  let fs=H*$('size').value/100;
+  const bw=W*$('width').value/100,cx=W*pos.x,cy=H*pos.y,x0=cx-bw/2,list=lines();
+  let paint=$('c1').value;
+  if(n>1){
+    paint=g.createLinearGradient(x0,0,x0+bw,0);
+    for(let i=0;i<n;i++)paint.addColorStop(i/(n-1),$('c'+(i+1)).value);
+  }
+  g.save();g.font=font(fs);g.textBaseline='middle';g.lineJoin='round';
+  g.fillStyle=g.strokeStyle=paint;
+  g.lineWidth=Math.max(fs*.035,pitch*1.1);
+  if($('glow').checked&&!(neon&&pitch===1)){g.shadowColor=$('c1').value;g.shadowBlur=fs*.15}
+  const put=(t,x,y)=>{
+    if(!neon)g.fillText(t,x,y);
+    else if(pitch>1)g.strokeText(t,x,y); // LED 模式用簡單外框才清楚
+    else neonText(g,paint,fs,t,x,y);
+  };
+  const clip=(y,h)=>{g.beginPath();g.rect(x0,y,bw,h);g.clip()};
+  if(mode==='left'){
+    const t=list.join('　　'),len=g.measureText(t).width;
+    clip(0,H);g.textAlign='left';
+    put(t,x0+bw-(offset%(bw+len)),cy);
+  }else if(mode==='up'){
+    const rows=list.flatMap(t=>wrap(g,t,bw)),lh=fs*1.3,area=Math.min(H,lh*3),total=area+rows.length*lh;
+    clip(cy-area/2,area);g.textAlign='center';
+    const top=cy+area/2+lh/2-(offset%total);
+    rows.forEach((t,i)=>put(t,cx,top+i*lh));
+  }else{
+    const t=list[index%list.length],len=g.measureText(t).width;
+    if(len>bw*.95){fs*=bw*.95/len;g.font=font(fs)}
+    g.textAlign='center';put(t,cx,cy);
+  }
+  g.restore();
+}
+function render(c){
+  const r=Math.min(devicePixelRatio||1,2);
+  if(c.width!==Math.round(W*r)||c.height!==Math.round(H*r)){c.width=W*r;c.height=H*r}
+  const g=c.getContext('2d');g.setTransform(r,0,0,r,0,0);
+  g.fillStyle='#000';g.fillRect(0,0,W,H);
+  if(img){
+    const k=Math.max(W/img.width,H/img.height)*$('zoom').value/100,w=img.width*k,h=img.height*k;
+    const mx=(w-W)/2,my=(h-H)/2;
+    const dx=Math.max(-mx,Math.min(mx,pos.ix*W)),dy=Math.max(-my,Math.min(my,pos.iy*H));
+    g.drawImage(img,dx-mx,dy-my,w,h);
+  }
+  if($('blink').checked&&Date.now()%1000>500)return;
+  if(!$('led').checked){drawText(g,1);return}
+  const pitch=Math.max(3,H*$('size').value/100/22);
+  const sw=Math.ceil(W/pitch),sh=Math.ceil(H/pitch);
+  small.width=sw;small.height=sh;
+  const s=small.getContext('2d',{willReadFrequently:true});
+  s.scale(1/pitch,1/pitch);drawText(s,pitch);
+  const d=s.getImageData(0,0,sw,sh).data;
+  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){
+    const i=(y*sw+x)*4;
+    if(d[i+3]<100)continue;
+    g.fillStyle=`rgb(${d[i]},${d[i+1]},${d[i+2]})`;
+    g.beginPath();g.arc((x+.5)*pitch,(y+.5)*pitch,pitch*.4,0,7);g.fill();
+  }
+}
+function layout(){
+  const w=innerWidth,h=innerHeight,tall=h>w;
+  W=Math.max(w,h);H=Math.min(w,h);
+  stage.style.width=W+'px';stage.style.height=H+'px';
+  stage.style.transform=tall?`translateX(${w}px) rotate(90deg)`:'none';
+}
+function tick(now){
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  offset+=($('mode').value==='up'?H*.04:W*.05)*$('speed').value*dt;
+  render(playing?cv:pv);
+  requestAnimationFrame(tick);
+}
+ids.forEach(k=>$(k).addEventListener('input',()=>{if(k==='msg'||k==='mode'){offset=$('mode').value==='left'?W*.2:H*.4;index=0}save()}));
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const url=URL.createObjectURL(f),i=new Image();
+  i.onload=()=>{
+    const k=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement('canvas');
+    c.width=i.width*k;c.height=i.height*k;
+    c.getContext('2d').drawImage(i,0,0,c.width,c.height);
+    pos.ix=pos.iy=0;setPhoto(c.toDataURL('image/jpeg',.85));save();URL.revokeObjectURL(url);
+  };
+  i.src=url;
+};
+$('nophoto').onclick=()=>{setPhoto('');$('file').value=''};
+let drag=null;
+pv.onpointerdown=e=>{drag=[e.clientX,e.clientY];pv.setPointerCapture(e.pointerId)};
+pv.onpointerup=pv.onpointercancel=()=>{drag=null;save()};
+pv.onpointermove=e=>{
+  if(!drag)return;
+  const r=pv.getBoundingClientRect(),dx=(e.clientX-drag[0])/r.width,dy=(e.clientY-drag[1])/r.height;
+  drag=[e.clientX,e.clientY];
+  const moveText=document.querySelector('[name=drag]:checked').value==='text';
+  const a=moveText?'x':'ix',b=moveText?'y':'iy';
+  pos[a]+=dx;pos[b]+=dy;
+  if(moveText){pos.x=Math.max(0,Math.min(1,pos.x));pos.y=Math.max(0,Math.min(1,pos.y))}
+};
+async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+$('go').onclick=()=>{$('msg').blur();playing=true;stage.style.display='block';layout();offset=0;index=0;wake()};
+$('close').onclick=e=>{
+  e.stopPropagation();playing=false;stage.style.display='none';
+  lock?.release().catch(()=>{});lock=null;
+};
+cv.onclick=()=>{if($('mode').value==='tap')index++};
+addEventListener('resize',layout);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&playing)wake()});
+if(photo)setPhoto(photo);
+layout();requestAnimationFrame(tick);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
