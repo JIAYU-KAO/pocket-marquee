@@ -24,7 +24,6 @@ input[type=color]{width:52px;height:40px;border:0;background:none;padding:0}
 #stage{position:fixed;top:0;left:0;display:none;background:#000;z-index:5;transform-origin:0 0;touch-action:none}
 #stage{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #cv{width:100%;height:100%;display:block}
-#close{position:absolute;top:12px;right:40px;min-width:48px;min-height:48px;font-size:1.4rem;background:#0008;border:0;opacity:.5}
 </style>
 </head>
 <body>
@@ -47,7 +46,7 @@ input[type=color]{width:52px;height:40px;border:0;background:none;padding:0}
 <button id="nophoto">移除照片</button>
 <button id="go">全螢幕播放</button>
 </main>
-<div id="stage"><canvas id="cv"></canvas><button id="close">✕</button></div>
+<div id="stage"><canvas id="cv"></canvas></div>
 <script>
 const $=id=>document.getElementById(id);
 const pv=$('pv'),cv=$('cv'),stage=$('stage'),small=document.createElement('canvas');
@@ -88,19 +87,20 @@ function outline(g,paint,lw,t,x,y){
 const stamp=(g,c)=>{g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(c,0,0,g.canvas.width,g.canvas.height);g.restore()};
 // 霓虹燈：彩色光暈 → 淡色內裡 → 白色燈管
 function neonText(g,paint,fs,t,x,y){
-  outline(g,'#fff',fs*.028,t,x,y);
+  outline(g,'#fff',fs*.045,t,x,y); // 光暈的來源
   const k=.5,m=g.getTransform();
   fit(halo,Math.round(g.canvas.width*k),Math.round(g.canvas.height*k));
   const q=halo.getContext('2d');
   q.globalCompositeOperation='source-over';q.clearRect(0,0,halo.width,halo.height);
   q.shadowColor='#fff';
-  for(const blur of [.12,.05]){q.shadowBlur=fs*blur*m.a*k;q.drawImage(tube,0,0,halo.width,halo.height)}
+  for(const blur of [.14,.07,.03]){q.shadowBlur=fs*blur*m.a*k;q.drawImage(tube,0,0,halo.width,halo.height)}
   q.shadowBlur=0;q.shadowColor='transparent';
   q.globalCompositeOperation='source-in';q.setTransform(m.a*k,0,0,m.d*k,m.e*k,m.f*k);
   q.fillStyle=paint;q.fillRect(-W,-H,W*3,H*3);q.setTransform(1,0,0,1,0,0);
-  stamp(g,halo);
-  g.globalAlpha=.2;g.fillStyle=paint;g.fillText(t,x,y);g.globalAlpha=1;
-  stamp(g,tube);
+  stamp(g,halo);stamp(g,halo); // 疊兩次更亮
+  g.globalAlpha=.35;g.fillStyle=paint;g.fillText(t,x,y);
+  outline(g,paint,fs*.039,t,x,y);g.globalAlpha=.7;stamp(g,tube);g.globalAlpha=1; // 淡彩邊
+  outline(g,'#fff',fs*.028,t,x,y);stamp(g,tube); // 白色燈管
 }
 function wrap(g,text,max){
   const out=[];let row='';
@@ -213,7 +213,6 @@ function stop(){
   playing=false;stage.style.display='none';
   lock?.release().catch(()=>{});lock=null;
 }
-$('close').onclick=stop;
 let hold=null,held=false;
 cv.onpointerdown=()=>{held=false;clearTimeout(hold);hold=setTimeout(()=>{held=true;stop()},700)};
 cv.onpointerup=cv.onpointercancel=cv.onpointerleave=()=>clearTimeout(hold);
